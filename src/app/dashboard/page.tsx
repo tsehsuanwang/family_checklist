@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { getOrCreateFamilyId } from "@/lib/family";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 
@@ -45,30 +46,14 @@ export default function DashboardPage() {
       }
       setUser(data.session.user);
 
-      // Get or create family
-      const { data: familyMember } = await supabase
-        .from("family_members")
-        .select("family_id")
-        .eq("user_id", data.session.user.id)
-        .maybeSingle();
+      const { familyId: finalFamilyId, error: familyError } = await getOrCreateFamilyId(
+        data.session.user,
+      );
 
-      let finalFamilyId = familyMember?.family_id;
-
-      // If no family exists, create one
-      if (!finalFamilyId) {
-        const email = data.session.user.email || "";
-        const name = data.session.user.user_metadata?.full_name || email.split("@")[0];
-        const { data: newFamilyId, error: createError } = await supabase.rpc(
-          "create_family_for_current_user",
-          { family_name: `${name}'s Family` },
-        );
-
-        if (createError) {
-          console.error("Error creating family:", createError);
-          setLoading(false);
-          return;
-        }
-        finalFamilyId = newFamilyId;
+      if (familyError) {
+        console.error(familyError);
+        setLoading(false);
+        return;
       }
 
       // Load children

@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { getOrCreateFamilyId } from "@/lib/family";
 
 interface Child {
   id: string;
@@ -90,31 +91,11 @@ export default function RoutinesPage() {
       }
 
       const user = sessionData.session.user;
-      const { data: familyMember, error: familyError } = await supabase
-        .from("family_members")
-        .select("family_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
+      const { familyId: currentFamilyId, error: familyError } = await getOrCreateFamilyId(user);
       if (familyError) {
-        setError(familyError.message);
+        setError(familyError);
         setLoading(false);
         return;
-      }
-
-      let currentFamilyId = familyMember?.family_id;
-      if (!currentFamilyId) {
-        const name = user.user_metadata?.full_name || user.email?.split("@")[0] || "Your";
-        const { data: newFamilyId, error: createError } = await supabase.rpc(
-          "create_family_for_current_user",
-          { family_name: `${name}'s Family` },
-        );
-        if (createError) {
-          setError(createError.message);
-          setLoading(false);
-          return;
-        }
-        currentFamilyId = newFamilyId;
       }
 
       setFamilyId(currentFamilyId);

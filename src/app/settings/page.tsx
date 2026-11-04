@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { getOrCreateFamilyId } from "@/lib/family";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 
@@ -40,39 +41,14 @@ export default function SettingsPage() {
       const name = sessionData.session.user.user_metadata?.full_name || "";
       setFullName(name);
 
-      // Get or create family
-      const { data: familyMember, error: familiesError } = await supabase
-        .from("family_members")
-        .select("family_id")
-        .eq("user_id", sessionData.session.user.id)
-        .maybeSingle();
+      const { familyId: currentFamilyId, error: familyError } = await getOrCreateFamilyId(
+        sessionData.session.user,
+      );
 
-      if (familiesError) {
-        console.error("Error loading family:", familiesError);
-        setError(`Failed to load your family: ${familiesError.message}`);
+      if (familyError) {
+        setError(familyError);
         setLoading(false);
         return;
-      }
-
-      let currentFamilyId = familyMember?.family_id;
-
-      if (!familyMember) {
-        // Use a database function so family creation and its RLS boundary stay together.
-        const { data: newFamilyId, error: createError } = await supabase.rpc(
-          "create_family_for_current_user",
-          {
-            family_name: `${name || sessionData.session.user.email?.split("@")[0]}'s Family`,
-          },
-        );
-
-        if (createError) {
-          console.error("Error creating family:", createError);
-          setError(`Failed to set up your family: ${createError.message}`);
-          setLoading(false);
-          return;
-        }
-
-        currentFamilyId = newFamilyId;
       }
 
       setFamilyId(currentFamilyId);
