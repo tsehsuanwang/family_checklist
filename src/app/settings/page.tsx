@@ -3,8 +3,22 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { getOrCreateFamilyId } from "@/lib/family";
+import {
+  SPECIAL_DAY_COLUMNS,
+  WEEKDAY_NAMES,
+  describeSpecialDay,
+  getDateDaysAgo,
+  getToday,
+  type SpecialDay,
+} from "@/lib/schedule";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
+
+const formatDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+const formatRange = (day: SpecialDay) =>
+  day.starts_on === day.ends_on ? formatDate(day.starts_on) : `${formatDate(day.starts_on)} – ${formatDate(day.ends_on)}`;
 
 interface Child {
   id: string;
@@ -26,6 +40,13 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [savingName, setSavingName] = useState(false);
+  const [specialDays, setSpecialDays] = useState<SpecialDay[]>([]);
+  const [specialStart, setSpecialStart] = useState(getToday());
+  const [specialEnd, setSpecialEnd] = useState("");
+  const [specialSchedule, setSpecialSchedule] = useState("off");
+  const [specialLabel, setSpecialLabel] = useState("");
+  const [savingSpecialDay, setSavingSpecialDay] = useState(false);
+  const [specialDayError, setSpecialDayError] = useState("");
 
   useEffect(() => {
     const checkAuthAndLoadChildren = async () => {
@@ -65,6 +86,19 @@ export default function SettingsPage() {
         setError("Failed to load children");
       } else {
         setChildren(data || []);
+      }
+
+      const { data: specialDayData, error: specialDaysError } = await supabase
+        .from("special_days")
+        .select(SPECIAL_DAY_COLUMNS)
+        .eq("family_id", currentFamilyId)
+        .gte("ends_on", getDateDaysAgo(7))
+        .order("starts_on", { ascending: true });
+
+      if (specialDaysError) {
+        setSpecialDayError(`Failed to load special days: ${specialDaysError.message}`);
+      } else {
+        setSpecialDays(specialDayData || []);
       }
 
       setLoading(false);
@@ -166,6 +200,54 @@ export default function SettingsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete child");
     }
+  };
+
+  const handleAddSpecialDay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!familyId || !specialStart) return;
+
+    const endsOn = specialEnd || specialStart;
+    if (endsOn < specialStart) {
+      setSpecialDayError("The end date can't be before the start date.");
+      return;
+    }
+
+    setSavingSpecialDay(true);
+    setSpecialDayError("");
+
+    const { data, error: insertError } = await supabase
+      .from("special_days")
+      .insert({
+        family_id: familyId,
+        starts_on: specialStart,
+        ends_on: endsOn,
+        acts_like_day: specialSchedule.startsWith("off") ? null : Number(specialSchedule),
+        counts_as_complete: specialSchedule === "off_complete",
+        label: specialLabel.trim() || null,
+      })
+      .select(SPECIAL_DAY_COLUMNS)
+      .single();
+
+    if (insertError) {
+      setSpecialDayError(insertError.message);
+    } else if (data) {
+      setSpecialDays([...specialDays, data].sort((left, right) => left.starts_on.localeCompare(right.starts_on)));
+      setSpecialEnd("");
+      setSpecialLabel("");
+    }
+    setSavingSpecialDay(false);
+  };
+
+  const handleDeleteSpecialDay = async (day: SpecialDay) => {
+    const name = day.label || describeSpecialDay(day);
+    if (!confirm(`Remove "${name}" (${formatRange(day)})? Routines will go back to their usual schedule on those dates.`)) return;
+
+    const { error: deleteError } = await supabase.from("special_days").delete().eq("id", day.id);
+    if (deleteError) {
+      setSpecialDayError(deleteError.message);
+      return;
+    }
+    setSpecialDays(specialDays.filter((item) => item.id !== day.id));
   };
 
   const handleLogout = async () => {
@@ -313,6 +395,119 @@ export default function SettingsPage() {
                       className="text-xs text-red-600 hover:text-red-700 font-semibold"
                     >
                       Delete
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 mb-8">
+            <h2 className="text-xl font-bold text-slate-950 mb-1">Special Days</h2>
+            <p className="text-sm text-slate-500 mb-6">
+              Holidays, trips or sick days: give everyone the day off, or run a different day&apos;s routines.
+              Choose &quot;counts as 100%&quot; to cancel the routines and still give full credit, even for a day that already passed.
+            </p>
+
+            {specialDayError && (
+              <div className="p-3 mb-4 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+                {specialDayError}
+              </div>
+            )}
+
+            <form onSubmit={handleAddSpecialDay} className="mb-6 pb-6 border-b border-slate-200 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="specialStart" className="block text-sm font-semibold mb-2 text-slate-700">
+                    From
+                  </label>
+                  <input
+                    id="specialStart"
+                    type="date"
+                    required
+                    value={specialStart}
+                    onChange={(e) => setSpecialStart(e.target.value)}
+                    className="w-full px-4 py-2 border-2 border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="specialEnd" className="block text-sm font-semibold mb-2 text-slate-700">
+                    To <span className="font-normal text-slate-400">(optional, for more than one day)</span>
+                  </label>
+                  <input
+                    id="specialEnd"
+                    type="date"
+                    min={specialStart}
+                    value={specialEnd}
+                    onChange={(e) => setSpecialEnd(e.target.value)}
+                    className="w-full px-4 py-2 border-2 border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="specialSchedule" className="block text-sm font-semibold mb-2 text-slate-700">
+                    Schedule
+                  </label>
+                  <select
+                    id="specialSchedule"
+                    value={specialSchedule}
+                    onChange={(e) => setSpecialSchedule(e.target.value)}
+                    className="w-full px-4 py-2 border-2 border-slate-200 rounded-lg bg-white focus:outline-none focus:border-blue-600"
+                  >
+                    <option value="off">Day off: no routines</option>
+                    <option value="off_complete">Day off: no routines, counts as 100%</option>
+                    <option value="6">Like a Saturday</option>
+                    <option value="0">Like a Sunday</option>
+                    {[1, 2, 3, 4, 5].map((day) => (
+                      <option key={day} value={day}>Like a {WEEKDAY_NAMES[day]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="specialLabel" className="block text-sm font-semibold mb-2 text-slate-700">
+                    Name <span className="font-normal text-slate-400">(optional)</span>
+                  </label>
+                  <input
+                    id="specialLabel"
+                    type="text"
+                    maxLength={80}
+                    value={specialLabel}
+                    onChange={(e) => setSpecialLabel(e.target.value)}
+                    placeholder="e.g. Thanksgiving"
+                    className="w-full px-4 py-2 border-2 border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSpecialDay || !familyId || !specialStart}
+                className="px-6 py-2 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-50"
+              >
+                {savingSpecialDay ? "Adding..." : "Add special day"}
+              </button>
+            </form>
+
+            {specialDays.length === 0 ? (
+              <p className="text-slate-500 text-sm">No special days coming up or in the past week.</p>
+            ) : (
+              <ul className="space-y-2">
+                {specialDays.map((day) => (
+                  <li key={day.id} className="flex items-center justify-between gap-3 p-3 bg-slate-50 rounded-lg">
+                    <div>
+                      <p className="font-medium text-slate-900">
+                        {day.label || describeSpecialDay(day)}
+                        {day.label && <span className="ml-2 text-xs font-semibold text-violet-700">{describeSpecialDay(day)}</span>}
+                      </p>
+                      <p className="text-xs text-slate-500">{formatRange(day)}</p>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteSpecialDay(day)}
+                      className="text-xs text-red-600 hover:text-red-700 font-semibold"
+                    >
+                      Remove
                     </button>
                   </li>
                 ))}
