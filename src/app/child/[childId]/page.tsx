@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { makeAreaWordQuestion, makeEquationQuestion } from "@/lib/mathProblems";
+import { makeAreaWordQuestion, makeEquationQuestion, makeMulDivWordQuestion } from "@/lib/mathProblems";
 import {
   findSpecialDay,
   getDateDaysAgo,
@@ -176,6 +176,7 @@ const createMathQuestions = (routineId: string, date: string, difficulty: Routin
     if (operation === "shapes") return getShapeQuestion();
     if (operation === "area_word") return makeAreaWordQuestion(next, `${routineId}-${index}`);
     if (operation === "equation_match") return makeEquationQuestion(next, `${routineId}-${index}`, childName || "Sam");
+    if (operation === "muldiv_word") return makeMulDivWordQuestion(next, `${routineId}-${index}`, childName || "Sam");
 
     const multiplicationLimit = difficulty === "grade_2" ? 5 : difficulty === "grade_3" ? 10 : 12;
     const divisionLimit = difficulty === "grade_2" ? 3 : difficulty === "grade_3" ? 5 : 10;

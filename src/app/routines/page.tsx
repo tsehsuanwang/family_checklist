@@ -57,6 +57,7 @@ const mathOperations = [
   { value: "shapes", label: "Shapes" },
   { value: "area_word", label: "Area word problems" },
   { value: "equation_match", label: "Multiply or divide?" },
+  { value: "muldiv_word", label: "Multiply/divide word problems" },
 ];
 
 const mathGrades = [

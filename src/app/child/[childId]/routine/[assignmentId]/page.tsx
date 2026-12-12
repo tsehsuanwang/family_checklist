@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { makeAreaWordQuestion, makeEquationQuestion, type MathChoice } from "@/lib/mathProblems";
+import { makeAreaWordQuestion, makeEquationQuestion, makeMulDivWordQuestion, type MathChoice } from "@/lib/mathProblems";
 
 interface Task { id: string; title: string; sort_order: number; }
 interface MathQuestion {
@@ -70,6 +70,7 @@ const makeQuestions = (routineId: string, date: string, difficulty: RoutineData[
     if (operation === "shapes") return shapeQuestion();
     if (operation === "area_word") return makeAreaWordQuestion(next, `${routineId}-${index}`);
     if (operation === "equation_match") return makeEquationQuestion(next, `${routineId}-${index}`, childName || "Sam");
+    if (operation === "muldiv_word") return makeMulDivWordQuestion(next, `${routineId}-${index}`, childName || "Sam");
     const factor = { grade_1: 5, grade_2: 5, grade_3: 10, grade_4: 12, grade_5: 15, grade_6: 20 }[difficulty];
     if (operation === "multiplication") { const left = next(factor); const right = next(factor); return { id: `${routineId}-${index}`, prompt: `${left} x ${right}`, answer: left * right }; }
     if (operation === "division") { const divisor = next(difficulty === "grade_2" ? 3 : difficulty === "grade_3" ? 5 : factor); const result = next(difficulty === "grade_2" ? 10 : factor); return { id: `${routineId}-${index}`, prompt: `${divisor * result} ÷ ${divisor}`, answer: result }; }
