@@ -55,6 +55,8 @@ const mathOperations = [
   { value: "area", label: "Area" },
   { value: "perimeter", label: "Perimeter" },
   { value: "shapes", label: "Shapes" },
+  { value: "area_word", label: "Area word problems" },
+  { value: "equation_match", label: "Multiply or divide?" },
 ];
 
 const mathGrades = [
