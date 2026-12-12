@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { makeAreaWordQuestion, makeEquationQuestion } from "@/lib/mathProblems";
 
 interface Child {
   id: string;
@@ -66,7 +67,7 @@ const getDateDaysAgo = (daysAgo: number) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 
-const createMathQuestions = (routineId: string, date: string, difficulty: Routine["math_difficulty"], operations: string[], count: number): MathQuestion[] => {
+const createMathQuestions = (routineId: string, date: string, difficulty: Routine["math_difficulty"], operations: string[], count: number, childName: string): MathQuestion[] => {
   let seed = Array.from(`${routineId}-${date}`).reduce((total, character) => total + character.charCodeAt(0), 0);
   const next = (max: number) => {
     seed = (seed * 9301 + 49297) % 233280;
@@ -173,6 +174,8 @@ const createMathQuestions = (routineId: string, date: string, difficulty: Routin
     if (operation === "area") return getAreaQuestion();
     if (operation === "perimeter") return getPerimeterQuestion();
     if (operation === "shapes") return getShapeQuestion();
+    if (operation === "area_word") return makeAreaWordQuestion(next, `${routineId}-${index}`);
+    if (operation === "equation_match") return makeEquationQuestion(next, `${routineId}-${index}`, childName || "Sam");
 
     const multiplicationLimit = difficulty === "grade_2" ? 5 : difficulty === "grade_3" ? 10 : 12;
     const divisionLimit = difficulty === "grade_2" ? 3 : difficulty === "grade_3" ? 5 : 10;
@@ -324,7 +327,7 @@ export default function ChildChecklistPage() {
           ...routine,
           tasks: (taskData || []).filter((task) => task.routine_id === routine.id),
           mathQuestions: routine.routine_type === "math"
-            ? createMathQuestions(routine.id, today, routine.math_difficulty, routine.math_operations, routine.math_question_count)
+            ? createMathQuestions(routine.id, today, routine.math_difficulty, routine.math_operations, routine.math_question_count, childData.display_name)
             : [],
           assignmentId: assignment.id,
           completedTaskIds: (completionData || [])
