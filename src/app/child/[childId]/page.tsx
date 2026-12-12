@@ -4,10 +4,20 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { makeAreaWordQuestion, makeEquationQuestion } from "@/lib/mathProblems";
+import {
+  findSpecialDay,
+  getDateDaysAgo,
+  getToday,
+  isExcusedOn,
+  isScheduledOn,
+  SPECIAL_DAY_COLUMNS,
+  type SpecialDay,
+} from "@/lib/schedule";
 
 interface Child {
   id: string;
   display_name: string;
+  family_id: string;
 }
 
 interface Task {
@@ -51,21 +61,11 @@ interface WeeklyReportDay {
   label: string;
   completed: number;
   expected: number;
+  /** A day off that doesn't count either way. */
+  dayOff: boolean;
+  /** A day off that counts as 100% complete. */
+  excused: boolean;
 }
-
-const getToday = () => {
-  const date = new Date();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-};
-
-const getDateDaysAgo = (daysAgo: number) => {
-  const date = new Date();
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - daysAgo);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-};
 
 const createMathQuestions = (routineId: string, date: string, difficulty: Routine["math_difficulty"], operations: string[], count: number, childName: string): MathQuestion[] => {
   let seed = Array.from(`${routineId}-${date}`).reduce((total, character) => total + character.charCodeAt(0), 0);
@@ -210,6 +210,7 @@ export default function ChildChecklistPage() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [mathResults, setMathResults] = useState<Record<string, boolean[]>>({});
   const [weeklyReport, setWeeklyReport] = useState<WeeklyReportDay[]>([]);
+  const [todaySpecialDay, setTodaySpecialDay] = useState<SpecialDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -223,7 +224,7 @@ export default function ChildChecklistPage() {
 
       const { data: childData, error: childError } = await supabase
         .from("children")
-        .select("id, display_name")
+        .select("id, display_name, family_id")
         .eq("id", childId)
         .single();
 
@@ -248,28 +249,44 @@ export default function ChildChecklistPage() {
       }
 
       const today = getToday();
-      const dayOfWeek = new Date(`${today}T00:00:00`).getDay();
-      const activeAssignments = (assignments || []).filter((assignment) => {
-        const starts = assignment.starts_on <= today;
-        const ends = !assignment.ends_on || assignment.ends_on >= today;
-        const scheduledToday = (assignment.days_of_week || []).includes(dayOfWeek);
-        return starts && ends && scheduledToday;
-      });
-      const routineIds = (assignments || []).map((assignment) => assignment.routine_id);
+      const weekStart = getDateDaysAgo(6);
+      const todayDate = today;
 
-      if (routineIds.length === 0) {
-        setWeeklyReport(Array.from({ length: 7 }, (_, index) => ({
-          date: getDateDaysAgo(6 - index),
-          label: new Date(`${getDateDaysAgo(6 - index)}T00:00:00`).toLocaleDateString(undefined, { weekday: "short" }),
-          completed: 0,
-          expected: 0,
-        })));
+      const { data: specialDayData, error: specialDayError } = await supabase
+        .from("special_days")
+        .select(SPECIAL_DAY_COLUMNS)
+        .eq("family_id", childData.family_id)
+        .lte("starts_on", today)
+        .gte("ends_on", weekStart);
+
+      if (specialDayError) {
+        setError(specialDayError.message);
         setLoading(false);
         return;
       }
 
-      const weekStart = getDateDaysAgo(6);
-      const todayDate = getToday();
+      const specialDays: SpecialDay[] = specialDayData || [];
+      setTodaySpecialDay(findSpecialDay(today, specialDays) ?? null);
+
+      const activeAssignments = (assignments || []).filter((assignment) => isScheduledOn(assignment, today, specialDays));
+      const routineIds = (assignments || []).map((assignment) => assignment.routine_id);
+
+      if (routineIds.length === 0) {
+        setWeeklyReport(Array.from({ length: 7 }, (_, index) => {
+          const date = getDateDaysAgo(6 - index);
+          const specialDay = findSpecialDay(date, specialDays);
+          return {
+            date,
+            label: new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short" }),
+            completed: 0,
+            expected: 0,
+            dayOff: Boolean(specialDay && specialDay.acts_like_day === null && !specialDay.counts_as_complete),
+            excused: isExcusedOn(date, specialDays),
+          };
+        }));
+        setLoading(false);
+        return;
+      }
 
       const [{ data: routineData, error: routineError }, { data: taskData, error: taskError }, { data: completionData, error: completionError }, { data: mathCompletionData, error: mathCompletionError }] = await Promise.all([
         supabase.from("routines").select("id, name, description, routine_type, math_difficulty, math_operations, math_question_count").in("id", routineIds).eq("is_active", true),
@@ -296,11 +313,8 @@ export default function ChildChecklistPage() {
       const report = Array.from({ length: 7 }, (_, index) => {
         const date = getDateDaysAgo(6 - index);
         const dateObject = new Date(`${date}T00:00:00`);
-        const scheduledAssignments = (assignments || []).filter((assignment) => {
-          const starts = assignment.starts_on <= date;
-          const ends = !assignment.ends_on || assignment.ends_on >= date;
-          return starts && ends && (assignment.days_of_week || []).includes(dateObject.getDay());
-        });
+        const specialDay = findSpecialDay(date, specialDays);
+        const scheduledAssignments = (assignments || []).filter((assignment) => isScheduledOn(assignment, date, specialDays));
         const scheduledIds = new Set(scheduledAssignments.map((assignment) => assignment.id));
         const expected = scheduledAssignments.reduce((total, assignment) => {
           const routine = (routineData || []).find((item) => item.id === assignment.routine_id);
@@ -316,6 +330,8 @@ export default function ChildChecklistPage() {
           label: dateObject.toLocaleDateString(undefined, { weekday: "short" }),
           completed: completedTasksForDay.length + completedMathForDay.length,
           expected,
+          dayOff: Boolean(specialDay && specialDay.acts_like_day === null && !specialDay.counts_as_complete),
+          excused: isExcusedOn(date, specialDays),
         };
       });
       setWeeklyReport(report);
@@ -347,8 +363,12 @@ export default function ChildChecklistPage() {
 
   const totalTasks = routines.reduce((total, routine) => total + (routine.routine_type === "math" ? routine.mathQuestions.length : routine.tasks.length), 0);
   const completedTasks = routines.reduce((total, routine) => total + (routine.routine_type === "math" ? (mathResults[routine.assignmentId] || []).filter(Boolean).length : routine.completedTaskIds.length), 0);
-  const overallProgress = totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
-  const perfectWeek = weeklyReport.length === 7 && weeklyReport.every((day) => day.expected > 0 && day.completed >= day.expected);
+  const todayExcused = Boolean(todaySpecialDay && todaySpecialDay.acts_like_day === null && todaySpecialDay.counts_as_complete);
+  const overallProgress = todayExcused ? 100 : totalTasks ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  // Excused days count as complete. Days with nothing scheduled (plain days off, or
+  // no routines that day) don't count either way, so they can't break a perfect week.
+  const countedDays = weeklyReport.filter((day) => day.excused || day.expected > 0);
+  const perfectWeek = weeklyReport.length === 7 && countedDays.length > 0 && countedDays.every((day) => day.excused || day.completed >= day.expected);
 
   const getMathProgress = (routine: Routine) => {
     const results = mathResults[routine.assignmentId] || [];
@@ -371,7 +391,7 @@ export default function ChildChecklistPage() {
           <p className="mb-2 text-sm font-bold uppercase tracking-[0.18em] text-blue-600">Today&apos;s rhythm</p>
           <h1 className="text-4xl font-black tracking-tight text-slate-950">{child?.display_name}</h1>
           <div className="mt-5 flex items-end justify-between gap-4">
-            <p className="text-slate-600">{completedTasks} of {totalTasks} steps complete</p>
+            <p className="text-slate-600">{todayExcused ? "Today counts as complete" : `${completedTasks} of ${totalTasks} steps complete`}</p>
             <span className="text-3xl font-black text-blue-600">{overallProgress}%</span>
           </div>
           <div className="mt-3 h-3 overflow-hidden rounded-full bg-blue-100"><div className="h-full rounded-full bg-blue-600 transition-all" style={{ width: `${overallProgress}%` }} /></div>
@@ -389,21 +409,21 @@ export default function ChildChecklistPage() {
               </div>
               <div className="mt-5 grid grid-cols-7 gap-2">
                 {weeklyReport.map((day) => {
-                  const percent = day.expected ? Math.round((day.completed / day.expected) * 100) : 0;
-                  const complete = day.expected > 0 && percent === 100;
+                  const percent = day.excused ? 100 : day.expected ? Math.round((day.completed / day.expected) * 100) : 0;
+                  const complete = day.excused || (day.expected > 0 && percent === 100);
                   return (
                     <div key={day.date} className="text-center">
                       <div className="flex h-24 flex-col justify-end overflow-hidden rounded-xl bg-white/80 p-1">
                         <div className={`min-h-2 rounded-lg transition-all ${complete ? "bg-emerald-400" : "bg-amber-400"}`} style={{ height: `${Math.max(percent, day.expected ? 10 : 2)}%` }} />
                       </div>
                       <p className="mt-2 text-xs font-black text-slate-700">{day.label}</p>
-                      <p className="text-[10px] font-semibold text-slate-500">{day.expected ? `${percent}%` : "—"}</p>
+                      <p className="text-[10px] font-semibold text-slate-500">{day.excused ? "100%" : day.dayOff ? "Off" : day.expected ? `${percent}%` : "—"}</p>
                     </div>
                   );
                 })}
               </div>
               {perfectWeek ? (
-                <p className="mt-4 text-sm font-black text-emerald-800">Congratulations! You earned 100% every day this week!</p>
+                <p className="mt-4 text-sm font-black text-emerald-800">Congratulations! You finished every routine this week!</p>
               ) : weeklyReport.some((day) => day.completed > 0) ? (
                 <p className="mt-4 text-sm font-semibold text-amber-900">You completed {weeklyReport.reduce((total, day) => total + day.completed, 0)} steps this week. Keep your streak going!</p>
               ) : (
@@ -411,8 +431,22 @@ export default function ChildChecklistPage() {
               )}
         </section>
 
+        {todaySpecialDay && (
+          <div className="mb-6 rounded-2xl border border-violet-200 bg-violet-50 p-5 text-center">
+            <p className="text-sm font-bold uppercase tracking-[0.18em] text-violet-700">Special day</p>
+            <p className="mt-1 text-2xl font-black text-slate-950">{todaySpecialDay.label || (todaySpecialDay.acts_like_day === null ? "Day off" : "Special schedule")}</p>
+            <p className="mt-1 text-sm text-slate-600">
+              {todayExcused
+                ? "No routines today, and it still counts as 100%. Enjoy your day!"
+                : todaySpecialDay.acts_like_day === null
+                  ? "No routines today. Enjoy your day!"
+                  : "Today has a different schedule than usual."}
+            </p>
+          </div>
+        )}
+
         {routines.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-slate-500">No routines are scheduled for today.</div>
+          !todaySpecialDay && <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-slate-500">No routines are scheduled for today.</div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
               {routines.map((routine) => {
