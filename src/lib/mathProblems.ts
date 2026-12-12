@@ -175,3 +175,38 @@ export const makeEquationQuestion = (next: Next, id: string, name: string): Word
     { correct: false, text: `${name} has ${product} ${item} on Monday and ${b} ${item} on Tuesday. How many ${item} does ${name} have in all?` },
   ], DIVIDE_HINT);
 };
+
+// ---------------------------------------------------------------------------
+// Multiply / divide word problems (typed answer)
+//   One-step: equal groups (×), sharing equally (÷), how many groups (÷).
+//   Two-step: multiply then add, multiply then subtract, divide then add.
+// ---------------------------------------------------------------------------
+
+export const makeMulDivWordQuestion = (next: Next, id: string, name: string): WordProblem => {
+  const { item, group, groups, holder, holders } = pick(next, THINGS);
+  const a = between(next, 2, 9);
+  const b = between(next, 2, 9);
+  const kind = next(6);
+
+  const make = (prompt: string, answer: number, unit: string = item): WordProblem => ({ id, prompt, answer, unit });
+
+  if (kind === 1) {
+    return make(`${name} buys ${a} ${groups} of ${item}. Each ${group} has ${b} ${item}. How many ${item} does ${name} buy in all?`, a * b);
+  }
+  if (kind === 2) {
+    return make(`${name} has ${a * b} ${item} to share equally among ${b} ${holders}. How many ${item} go in each ${holder}?`, a);
+  }
+  if (kind === 3) {
+    return make(`${name} has ${a * b} ${item}. ${name} puts ${b} ${item} in each ${holder}. How many ${holders} does ${name} fill?`, a, holders);
+  }
+  if (kind === 4) {
+    const extra = between(next, 2, 20);
+    return make(`${name} has ${a} ${groups} of ${item} with ${b} ${item} in each ${group}. Then ${name} gets ${extra} more ${item}. How many ${item} does ${name} have now?`, a * b + extra);
+  }
+  if (kind === 5) {
+    const taken = between(next, 1, Math.min(20, a * b - 1));
+    return make(`${name} buys ${a} ${groups} of ${item}, with ${b} ${item} in each ${group}. ${name} gives ${taken} ${item} to friends. How many ${item} does ${name} have left?`, a * b - taken);
+  }
+  const more = between(next, 2, 9);
+  return make(`${name} puts ${a * b} ${item} equally into ${b} ${holders}. Then ${name} adds ${more} more ${item} to each ${holder}. How many ${item} are in each ${holder} now?`, a + more);
+};
